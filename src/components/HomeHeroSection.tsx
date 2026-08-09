@@ -1,11 +1,14 @@
 'use client';
 
 import { useRef, useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
 import Link from 'next/link';
 import HomeNavbar from './HomeNavbar';
+import { apiFetch } from '@/lib/api';
+import type { LocationSearchResult } from '@/types/api';
 
 const filters = [
   { icon: '/assets/icon-destination.svg', label: 'Destination', placeholder: 'Where do you want to go?' },
@@ -13,6 +16,63 @@ const filters = [
   { icon: '/assets/icon-difficulty.svg', label: 'Difficulty', placeholder: 'Easy, Moderate, Hard' },
   { icon: '/assets/icon-budget.svg', label: 'Budget', placeholder: 'Average price range' },
 ];
+
+function useDestinationSearch() {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<LocationSearchResult[]>([]);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    const timer = setTimeout(() => {
+      if (trimmed.length < 2) {
+        setResults([]);
+        return;
+      }
+      apiFetch<LocationSearchResult[]>(`/locations/search?q=${encodeURIComponent(trimmed)}`)
+        .then(setResults)
+        .catch(() => setResults([]));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  return { query, setQuery, results, open, setOpen };
+}
+
+function DestinationSuggestions({
+  results,
+  onSelect,
+}: {
+  results: LocationSearchResult[];
+  onSelect: (name: string) => void;
+}) {
+  if (results.length === 0) return null;
+  return (
+    <div className="absolute top-full left-0 mt-2 w-[280px] bg-white rounded-2xl shadow-[0px_10px_30px_0px_rgba(0,0,0,0.15)] border border-[#ede8dc] overflow-hidden z-40">
+      {results.map((r) => (
+        <button
+          key={r.id}
+          type="button"
+          onClick={() => onSelect(r.name)}
+          className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-[#f5f1e8] transition-colors cursor-pointer"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1b7a3d" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0">
+            <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z" />
+            <circle cx="12" cy="10" r="3" />
+          </svg>
+          <div className="min-w-0">
+            <p className="text-[13.5px] font-semibold text-[#3d3229] truncate" style={{ fontFamily: 'var(--font-inter)' }}>
+              {r.name}
+            </p>
+            <p className="text-[11px] text-[#8a8a85] capitalize" style={{ fontFamily: 'var(--font-inter)' }}>
+              {r.type}
+            </p>
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function ResponsiveSearchFilterBar({
   triggerEntrance,
@@ -24,6 +84,8 @@ function ResponsiveSearchFilterBar({
   setFilterModalOpen: (open: boolean) => void;
 }) {
   const barRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+  const destination = useDestinationSearch();
 
   useGSAP(() => {
     if (!barRef.current) return;
@@ -40,6 +102,11 @@ function ResponsiveSearchFilterBar({
     });
   }, [triggerEntrance]);
 
+  const handleExplore = () => {
+    const q = destination.query.trim();
+    router.push(q ? `/tours?destination=${encodeURIComponent(q)}` : '/tours');
+  };
+
   return (
     <>
       {/* Desktop Search / Filter bar */}
@@ -49,29 +116,70 @@ function ResponsiveSearchFilterBar({
       >
         <div className="bg-white rounded-[20px] shadow-[0px_10px_30px_0px_rgba(0,0,0,0.12)] h-[88px] flex items-center px-8">
           {filters.map((f, i) => (
-            <div key={f.label} className="flex-1 flex items-center gap-3 min-w-0">
+            <div key={f.label} className="flex-1 flex items-center gap-3 min-w-0 relative">
               <Image src={f.icon} alt={f.label} width={20} height={20} className="flex-shrink-0" />
-              <div className="min-w-0">
-                <p
-                  className="text-[12.5px] font-semibold text-[#3d3229] leading-none mb-1"
-                  style={{ fontFamily: 'var(--font-inter)' }}
-                >
-                  {f.label}
-                </p>
-                <p
-                  className="text-[11.5px] text-[#8a8a85] leading-none truncate"
-                  style={{ fontFamily: 'var(--font-inter)' }}
-                >
-                  {f.placeholder}
-                </p>
-              </div>
+              {f.label === 'Destination' ? (
+                <div className="min-w-0 flex-1">
+                  <p
+                    className="text-[12.5px] font-semibold text-[#3d3229] leading-none mb-1"
+                    style={{ fontFamily: 'var(--font-inter)' }}
+                  >
+                    {f.label}
+                  </p>
+                  <input
+                    type="text"
+                    value={destination.query}
+                    onChange={(e) => {
+                      destination.setQuery(e.target.value);
+                      destination.setOpen(true);
+                    }}
+                    onFocus={() => destination.setOpen(true)}
+                    onBlur={() => setTimeout(() => destination.setOpen(false), 150)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleExplore();
+                    }}
+                    placeholder={f.placeholder}
+                    className="w-full text-[11.5px] text-[#3d3229] leading-none outline-none placeholder:text-[#8a8a85] bg-transparent"
+                    style={{ fontFamily: 'var(--font-inter)' }}
+                  />
+                  {destination.open && (
+                    <DestinationSuggestions
+                      results={destination.results}
+                      onSelect={(name) => {
+                        destination.setQuery(name);
+                        destination.setOpen(false);
+                        router.push(`/tours?destination=${encodeURIComponent(name)}`);
+                      }}
+                    />
+                  )}
+                </div>
+              ) : (
+                <div className="min-w-0">
+                  <p
+                    className="text-[12.5px] font-semibold text-[#3d3229] leading-none mb-1"
+                    style={{ fontFamily: 'var(--font-inter)' }}
+                  >
+                    {f.label}
+                  </p>
+                  <p
+                    className="text-[11.5px] text-[#8a8a85] leading-none truncate"
+                    style={{ fontFamily: 'var(--font-inter)' }}
+                  >
+                    {f.placeholder}
+                  </p>
+                </div>
+              )}
               {i < filters.length - 1 && (
                 <div className="w-px h-12 bg-[#ede8dc] flex-shrink-0 ml-auto mr-4" />
               )}
             </div>
           ))}
 
-          <button className="ml-4 flex-shrink-0 bg-[#1b7a3d] hover:bg-[#155f30] transition-colors rounded-[16px] h-[72px] w-[124px] flex items-center justify-center gap-2 ring-4 ring-white cursor-pointer">
+          <button
+            type="button"
+            onClick={handleExplore}
+            className="ml-4 flex-shrink-0 bg-[#1b7a3d] hover:bg-[#155f30] transition-colors rounded-[16px] h-[72px] w-[124px] flex items-center justify-center gap-2 ring-4 ring-white cursor-pointer"
+          >
             <Image src="/assets/icon-explore.svg" alt="" width={18} height={18} />
             <span
               className="text-white text-[14px] font-semibold"
@@ -119,7 +227,44 @@ function ResponsiveSearchFilterBar({
               </button>
             </div>
 
-            {filters.map((f) => (
+            <div className="border-b border-[#ede8dc] pb-3 relative">
+              <div className="flex items-center gap-3">
+                <Image src={filters[0].icon} alt={filters[0].label} width={20} height={20} className="flex-shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] font-semibold text-[#3d3229]" style={{ fontFamily: 'var(--font-inter)' }}>
+                    {filters[0].label}
+                  </p>
+                  <input
+                    type="text"
+                    value={destination.query}
+                    onChange={(e) => destination.setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleExplore();
+                    }}
+                    placeholder={filters[0].placeholder}
+                    className="w-full text-[11px] text-[#3d3229] outline-none placeholder:text-[#8a8a85] bg-transparent"
+                    style={{ fontFamily: 'var(--font-inter)' }}
+                  />
+                </div>
+              </div>
+              {destination.results.length > 0 && (
+                <div className="mt-2 flex flex-col gap-1">
+                  {destination.results.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => destination.setQuery(r.name)}
+                      className="text-left px-2 py-1.5 rounded-lg hover:bg-[#f5f1e8] text-[12px] text-[#3d3229] cursor-pointer"
+                      style={{ fontFamily: 'var(--font-inter)' }}
+                    >
+                      {r.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {filters.slice(1).map((f) => (
               <div key={f.label} className="flex items-center gap-3 border-b border-[#ede8dc] pb-3">
                 <Image src={f.icon} alt={f.label} width={20} height={20} className="flex-shrink-0" />
                 <div className="min-w-0">
@@ -131,7 +276,10 @@ function ResponsiveSearchFilterBar({
 
             <button
               type="button"
-              onClick={() => setFilterModalOpen(false)}
+              onClick={() => {
+                setFilterModalOpen(false);
+                handleExplore();
+              }}
               className="w-full bg-[#1b7a3d] hover:bg-[#155f30] transition-colors text-white font-bold text-[14px] rounded-xl py-3 flex items-center justify-center gap-2 mt-1 cursor-pointer"
               style={{ fontFamily: 'var(--font-inter)' }}
             >

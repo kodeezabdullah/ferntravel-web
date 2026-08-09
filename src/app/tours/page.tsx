@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import HomeNavbar from '@/components/HomeNavbar';
 import HomeFooter from '@/components/HomeFooter';
 import DestinationTourRow, { Tour } from '@/components/DestinationTourRow';
@@ -28,12 +29,26 @@ function toRowTour(tour: ApiTour): Tour {
 }
 
 export default function ToursPage() {
+  return (
+    <Suspense fallback={null}>
+      <ToursPageInner />
+    </Suspense>
+  );
+}
+
+function ToursPageInner() {
+  const searchParams = useSearchParams();
+  const destinationFilter = searchParams.get('destination');
+
   const [groups, setGroups] = useState<DestinationGroup[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    apiFetch<ApiTour[]>('/tours?limit=50')
+    const path = destinationFilter
+      ? `/tours?limit=50&destination=${encodeURIComponent(destinationFilter)}`
+      : '/tours?limit=50';
+    apiFetch<ApiTour[]>(path)
       .then((tours) => {
         if (cancelled) return;
         const byDestination = new Map<string, ApiTour[]>();
@@ -58,7 +73,7 @@ export default function ToursPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [destinationFilter]);
 
   return (
     <main className="w-full bg-[#faf7f2] min-h-screen">
@@ -121,20 +136,24 @@ export default function ToursPage() {
             className="text-[32px] md:text-[40px] font-bold text-[#3d3229] tracking-tight mb-2"
             style={{ fontFamily: 'var(--font-poppins)' }}
           >
-            All Tours
+            {destinationFilter ? `Tours in ${destinationFilter}` : 'All Tours'}
           </h2>
           <p
             className="text-[#8a8a85] text-[15px] md:text-[16px]"
             style={{ fontFamily: 'var(--font-inter)' }}
           >
-            Browse verified tours by destination across Pakistan
+            {destinationFilter
+              ? `Showing results for "${destinationFilter}"`
+              : 'Browse verified tours by destination across Pakistan'}
           </p>
         </div>
 
         {/* Destinations Rows */}
         {!loading && groups.length === 0 && (
           <p className="text-[#8a8a85] text-[15px]" style={{ fontFamily: 'var(--font-inter)' }}>
-            No tours available right now.
+            {destinationFilter
+              ? `No tours found for "${destinationFilter}".`
+              : 'No tours available right now.'}
           </p>
         )}
         {groups.map((group) => (

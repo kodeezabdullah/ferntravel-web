@@ -105,6 +105,13 @@ export interface Profile {
   admin_sub_role?: 'super_admin' | 'moderator' | 'support' | null;
 }
 
+export interface LocationSearchResult {
+  id: string;
+  name: string;
+  type: 'trail' | 'location';
+  coordinates: { lat: number; lng: number };
+}
+
 export interface MapPin {
   id: string;
   name: string;
