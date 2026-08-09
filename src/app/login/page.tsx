@@ -8,6 +8,7 @@ import AuthCard from '@/components/auth/AuthCard';
 import RoleSwitcher from '@/components/auth/RoleSwitcher';
 import AuthInput from '@/components/auth/AuthInput';
 import { useAuth } from '@/lib/auth-context';
+import { apiFetch, ApiError } from '@/lib/api';
 
 /* ── Eye icon SVGs ── */
 function EyeOpen() {
@@ -56,7 +57,7 @@ function OrDivider() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { signInWithPassword, signInWithGoogle } = useAuth();
+  const { signInWithPassword, signInWithGoogle, signOut } = useAuth();
   const [role, setRole] = useState<'Traveler' | 'Operator'>('Traveler');
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState('');
@@ -68,8 +69,39 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await signInWithPassword(email, password);
-      router.push('/home');
+      const profile = await signInWithPassword(email, password);
+      const wantsOperator = role === 'Operator';
+      const isOperator = profile.role === 'operator';
+
+      if (wantsOperator && !isOperator) {
+        // Not yet an approved operator — check whether an application exists at all, and if
+        // so, surface its real status instead of a generic "not an operator" message.
+        let statusMessage = 'This account isn’t registered as an operator yet. Register as an operator to apply.';
+        try {
+          const application = await apiFetch<{ verification_status: string }>('/operator/status');
+          if (application.verification_status === 'pending') {
+            statusMessage = 'Your operator application is still under review. We’ll notify you once it’s approved.';
+          } else if (application.verification_status === 'rejected') {
+            statusMessage = 'Your operator application was not approved. Please resubmit your application.';
+          } else if (application.verification_status === 'suspended') {
+            statusMessage = 'Your operator account has been suspended. Contact support for details.';
+          }
+        } catch (statusErr) {
+          if (!(statusErr instanceof ApiError) || statusErr.status !== 403) throw statusErr;
+          // 403 here just means no operator application exists at all — the generic message
+          // above already covers that case correctly.
+        }
+        await signOut();
+        setError(statusMessage);
+        return;
+      }
+      if (!wantsOperator && isOperator) {
+        await signOut();
+        setError('This is an operator account. Switch to Operator to sign in.');
+        return;
+      }
+
+      router.push(isOperator ? '/operator' : '/home');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to sign in.');
     } finally {

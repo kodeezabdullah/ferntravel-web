@@ -10,7 +10,7 @@ interface AuthContextValue {
   session: Session | null;
   user: Profile | null;
   loading: boolean;
-  signInWithPassword: (email: string, password: string) => Promise<void>;
+  signInWithPassword: (email: string, password: string) => Promise<Profile>;
   signUpWithPassword: (
     email: string,
     password: string,
@@ -18,7 +18,7 @@ interface AuthContextValue {
   ) => Promise<{ needsEmailConfirmation: boolean }>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
-  refreshUser: () => Promise<void>;
+  refreshUser: () => Promise<Profile | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -32,9 +32,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const profile = await apiFetch<Profile>('/auth/me');
       setUser(profile);
+      return profile;
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       setUser(null);
+      return null;
     }
   }, []);
 
@@ -66,7 +68,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithPassword = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw error;
-  }, []);
+    const profile = await fetchProfile();
+    if (!profile) throw new Error('Signed in, but failed to load your profile.');
+    return profile;
+  }, [fetchProfile]);
 
   const signUpWithPassword = useCallback(
     async (

@@ -15,7 +15,7 @@ export function useRequireOperator() {
       return;
     }
     if (user && user.role !== 'operator') {
-      router.replace('/operator');
+      router.replace('/home');
     }
   }, [loading, session, user, router]);
 
