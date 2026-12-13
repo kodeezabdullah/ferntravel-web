@@ -5,6 +5,7 @@ import EntranceTicketSection from '@/components/EntranceTicketSection';
 import WordmarkSection from '@/components/WordmarkSection';
 import TestimonialsSection from '@/components/TestimonialsSection';
 import Footer from '@/components/Footer';
+import FooterReveal from '@/components/FooterReveal';
 
 export default function HomePage() {
   return (
@@ -28,7 +29,9 @@ export default function HomePage() {
       <TestimonialsSection />
 
       {/* Footer */}
-      <Footer />
+      <FooterReveal>
+        <Footer />
+      </FooterReveal>
     </main>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import Image from 'next/image';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
@@ -38,171 +38,148 @@ const destinations = [
   },
 ];
 
+/**
+ * Pinned horizontal journey: vertical scroll slides the destinations sideways.
+ * Inside each slide the photo, the giant name and the glass card move at different
+ * speeds for depth. With reduced motion the slides simply stack vertically.
+ */
 export default function DestinationsCarousel() {
-  const sectionRef    = useRef<HTMLElement>(null);
-  const slideRef      = useRef<HTMLDivElement>(null);
-  const headingRef    = useRef<HTMLDivElement>(null);
-  const imgRef        = useRef<HTMLDivElement>(null);
-  const infoRef       = useRef<HTMLDivElement>(null);
-  const prevRef       = useRef<HTMLButtonElement>(null);
-  const nextRef       = useRef<HTMLButtonElement>(null);
-  const [current, setCurrent] = useState(0);
+  const sectionRef = useRef<HTMLElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const progressRef = useRef<HTMLDivElement>(null);
+  const counterRef = useRef<HTMLSpanElement>(null);
 
   useGSAP(() => {
-    const st = { trigger: sectionRef.current, start: 'top 75%' };
+    const mm = gsap.matchMedia();
+    mm.add('(prefers-reduced-motion: no-preference)', () => {
+      const q = gsap.utils.selector(sectionRef);
+      const track = trackRef.current!;
+      const distance = () => track.scrollWidth - window.innerWidth;
+      const count = destinations.length;
 
-    // Heading — drops in from top
-    gsap.fromTo(headingRef.current,
-      { opacity: 0, y: -50 },
-      { opacity: 1, y: 0, duration: 0.8, ease: 'power3.out', delay: 1.5, scrollTrigger: st }
-    );
+      const tl = gsap.timeline({
+        defaults: { ease: 'none' },
+        scrollTrigger: {
+          trigger: sectionRef.current,
+          start: 'top top',
+          end: () => `+=${distance() + window.innerHeight * 0.6}`,
+          pin: true,
+          scrub: 1,
+          invalidateOnRefresh: true,
+          onUpdate: (self) => {
+            const idx = Math.min(count, Math.max(1, Math.round(self.progress * (count - 1)) + 1));
+            if (counterRef.current) counterRef.current.textContent = String(idx).padStart(2, '0');
+          },
+        },
+      });
 
-    // Image — slides in from left + slight zoom
-    gsap.fromTo(imgRef.current,
-      { opacity: 0, x: -80, scale: 0.92 },
-      { opacity: 1, x: 0, scale: 1, duration: 1, ease: 'power3.out', delay: 1.8, scrollTrigger: st }
-    );
-
-    // Info panel — slides in from right
-    gsap.fromTo(infoRef.current,
-      { opacity: 0, x: 80 },
-      { opacity: 1, x: 0, duration: 1, ease: 'power3.out', delay: 2.1, scrollTrigger: st }
-    );
-
-    // Arrows — pop in with scale bounce
-    gsap.fromTo([prevRef.current, nextRef.current],
-      { opacity: 0, scale: 0.5 },
-      { opacity: 1, scale: 1, duration: 0.5, ease: 'back.out(2)', delay: 2.5, stagger: 0.15, scrollTrigger: st }
-    );
-
+      // First slide's card and title settle in as the section arrives.
+      tl.from(q('[data-slide="0"] [data-card]'), { y: 80, autoAlpha: 0, duration: 0.12 }, 0)
+        .from(q('[data-slide="0"] [data-mark]'), { yPercent: 40, autoAlpha: 0, duration: 0.12 }, 0)
+        .to(track, { x: () => -distance(), duration: 1 }, 0.1)
+        .fromTo(progressRef.current, { scaleX: 1 / count }, { scaleX: 1, duration: 1 }, 0.1)
+        // Photos drift slower than the track, names faster: parallax inside each slide.
+        .fromTo(q('[data-slide-img]'), { xPercent: -4 }, { xPercent: 4, duration: 1 }, 0.1)
+        .fromTo(q('[data-mark]'), { xPercent: 25 }, { xPercent: -25, duration: 1 }, 0.1)
+        .to({}, { duration: 0.08 });
+    });
+    return () => mm.revert();
   }, { scope: sectionRef });
 
-  const goTo = (idx: number) => {
-    if (!slideRef.current) return;
-    gsap.to(slideRef.current, {
-      opacity: 0,
-      x: idx > current ? -30 : 30,
-      duration: 0.2,
-      ease: 'power2.in',
-      onComplete: () => {
-        setCurrent(idx);
-        gsap.fromTo(
-          slideRef.current,
-          { opacity: 0, x: idx > current ? 30 : -30 },
-          { opacity: 1, x: 0, duration: 0.35, ease: 'power2.out' }
-        );
-      },
-    });
-  };
-
-  const prev = () => goTo(current === 0 ? destinations.length - 1 : current - 1);
-  const next = () => goTo(current === destinations.length - 1 ? 0 : current + 1);
-
-  const dest = destinations[current];
-
   return (
-    <section ref={sectionRef} className="w-full bg-white pt-[64px] pb-20 overflow-hidden">
-
-      {/* Heading */}
-      <div ref={headingRef} className="text-center mb-12" style={{ opacity: 0 }}>
-        <p
-          className="font-alex-brush text-[#8a8a85] text-[30px] leading-none mb-2"
-          style={{ fontFamily: 'var(--font-alex-brush)' }}
-        >
-          Plan Your Trip
+    <section
+      ref={sectionRef}
+      className="relative w-full h-[100svh] motion-reduce:h-auto overflow-hidden bg-[#0d1812]"
+    >
+      {/* Section header, stays in place while slides move */}
+      <div className="absolute top-[92px] md:top-[104px] left-0 right-0 z-20 px-6 md:px-[80px] flex items-end justify-between pointer-events-none">
+        <div>
+          <p
+            className="font-alex-brush text-white/80 text-[26px] md:text-[32px] leading-none mb-1"
+            style={{ fontFamily: 'var(--font-alex-brush)' }}
+          >
+            Plan Your Trip
+          </p>
+          <h2
+            className="font-anton text-white text-[34px] md:text-[52px] leading-none tracking-[1px]"
+            style={{ fontFamily: 'var(--font-anton)' }}
+          >
+            POPULAR JOURNEYS
+          </h2>
+        </div>
+        <p className="motion-reduce:hidden font-anton text-white text-[20px] md:text-[28px]" style={{ fontFamily: 'var(--font-anton)' }}>
+          <span ref={counterRef}>01</span>
+          <span className="text-white/50"> / {String(destinations.length).padStart(2, '0')}</span>
         </p>
-        <h2
-          className="font-poppins font-bold text-[#3d3229] text-[44px] leading-none"
-          style={{ fontFamily: 'var(--font-poppins)' }}
-        >
-          Where to next?
-        </h2>
       </div>
 
-      {/* Carousel */}
-      <div className="relative flex items-center max-w-[1440px] mx-auto px-4 md:px-[100px]">
-
-        {/* Prev arrow */}
-        <button
-          ref={prevRef}
-          onClick={prev}
-          className="absolute left-2 md:left-8 z-10 w-9 h-9 md:w-11 md:h-11 rounded-full bg-white/90 backdrop-blur-sm border border-[#ede8dc] shadow-sm hover:shadow-md hover:border-[#1b7a3d] transition-all flex items-center justify-center top-1/2 -translate-y-1/2 cursor-pointer"
-          style={{ opacity: 0 }}
-        >
-          <span className="text-[#3d3229] text-[18px] md:text-[20px] leading-none select-none" style={{ marginTop: '-2px' }}>‹</span>
-        </button>
-
-        {/* Slide content */}
-        <div ref={slideRef} className="flex flex-col md:flex-row items-center w-full gap-6 md:gap-16 px-4 md:px-0">
-
-          {/* Image — animates from left */}
-          <div
-            ref={imgRef}
-            className="relative w-full md:w-[580px] h-[240px] sm:h-[300px] md:h-[400px] flex-shrink-0 rounded-[8px] overflow-hidden"
-            style={{ opacity: 0 }}
+      {/* Horizontal track */}
+      <div ref={trackRef} className="flex h-full w-max motion-reduce:w-full motion-reduce:flex-col">
+        {destinations.map((dest, i) => (
+          <article
+            key={dest.id}
+            data-slide={i}
+            className="relative w-screen h-[100svh] flex-shrink-0 overflow-hidden"
           >
-            <Image src={dest.image} alt={dest.name} fill className="object-cover" sizes="(max-width: 768px) 100vw, 580px" priority={current === 0} />
+            <div data-slide-img className="absolute inset-y-0 -inset-x-[6%] will-change-transform">
+              <Image
+                src={dest.image}
+                alt={dest.name}
+                fill
+                sizes="112vw"
+                quality={90}
+                className="object-cover"
+                loading={i === 0 ? 'eager' : 'lazy'}
+              />
+            </div>
+            <div
+              className="absolute inset-0"
+              style={{ background: 'linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.05) 40%, rgba(0,0,0,0.55) 100%)' }}
+            />
+
+            {/* Giant name moving faster than the photo */}
             <p
-              className="absolute bottom-0 left-2 font-poppins font-bold text-[50px] md:text-[90px] leading-none text-white/20 select-none pointer-events-none"
-              style={{ fontFamily: 'var(--font-poppins)' }}
+              data-mark
+              className="absolute left-0 right-0 bottom-[30%] md:bottom-[8%] text-center font-anton text-white/25 leading-none select-none pointer-events-none whitespace-nowrap will-change-transform"
+              style={{ fontFamily: 'var(--font-anton)', fontSize: 'clamp(90px, 22vw, 380px)' }}
             >
               {dest.watermark}
             </p>
-          </div>
 
-          {/* Info panel — animates from right */}
-          <div ref={infoRef} className="w-full flex-1" style={{ opacity: 0 }}>
-            <h3
-              className="font-poppins font-bold text-[#3d3229] text-[20px] md:text-[22px] mb-3 md:mb-4"
-              style={{ fontFamily: 'var(--font-poppins)' }}
+            {/* Glass info card */}
+            <div
+              data-card
+              className="absolute left-4 right-4 bottom-6 md:left-[80px] md:right-auto md:bottom-[12%] md:w-[440px] rounded-[24px] border border-white/35 bg-white/15 backdrop-blur-xl shadow-[0_24px_70px_rgba(0,0,0,0.3)] p-5 md:p-7 text-white"
             >
-              {dest.name}
-            </h3>
-            <div className="flex flex-wrap items-center gap-4 md:gap-6 mb-4 md:mb-5">
-              <div className="flex items-center gap-2">
-                <Image src="/assets/icon-duration.svg" alt="Duration" width={16} height={16} />
-                <span className="text-[12.5px] text-[#5d5d5a]" style={{ fontFamily: 'var(--font-inter)' }}>{dest.days}</span>
+              <h3 className="font-anton text-[24px] md:text-[30px] leading-none tracking-[0.5px] mb-3" style={{ fontFamily: 'var(--font-anton)' }}>
+                {dest.name}
+              </h3>
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                {[dest.days, dest.region].map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-full bg-white/20 border border-white/30 px-3 py-1 text-[11.5px]"
+                    style={{ fontFamily: 'var(--font-inter)' }}
+                  >
+                    {tag}
+                  </span>
+                ))}
               </div>
-              <div className="flex items-center gap-2">
-                <Image src="/assets/icon-location.svg" alt="Location" width={16} height={16} />
-                <span className="text-[12.5px] text-[#5d5d5a]" style={{ fontFamily: 'var(--font-inter)' }}>{dest.region}</span>
-              </div>
+              <p className="text-[12px] font-semibold mb-1" style={{ fontFamily: 'var(--font-inter)' }}>Destination:</p>
+              <p className="text-[12.5px] text-white/80 leading-[1.6] mb-5" style={{ fontFamily: 'var(--font-inter)' }}>
+                {dest.stops}
+              </p>
+              <button className="bg-[#1b7a3d] hover:bg-[#155f30] transition-colors text-white text-[13px] font-semibold rounded-full px-7 h-11 cursor-pointer">
+                Explore in App
+              </button>
             </div>
-            <p className="text-[13px] font-semibold text-[#3d3229] mb-1 md:mb-2" style={{ fontFamily: 'var(--font-inter)' }}>
-              Destination:
-            </p>
-            <p className="text-[12.5px] text-[#5d5d5a] leading-[1.6] mb-6 md:mb-8 max-w-[500px]" style={{ fontFamily: 'var(--font-inter)' }}>
-              {dest.stops}
-            </p>
+          </article>
+        ))}
+      </div>
 
-            {/* Dots */}
-            <div className="flex gap-2 mb-6 md:mb-8">
-              {destinations.map((_, i) => (
-                <button
-                  key={i}
-                  onClick={() => goTo(i)}
-                  className="rounded-full transition-all duration-300 cursor-pointer"
-                  style={{ width: i === current ? 24 : 8, height: 8, background: i === current ? '#1b7a3d' : '#c8e6d0' }}
-                />
-              ))}
-            </div>
-
-            <button className="bg-[#1b7a3d] hover:bg-[#155f30] transition-colors text-white text-[13px] font-semibold rounded-full px-8 h-12 cursor-pointer">
-              Explore in App
-            </button>
-          </div>
-        </div>
-
-        {/* Next arrow */}
-        <button
-          ref={nextRef}
-          onClick={next}
-          className="absolute right-2 md:right-8 z-10 w-9 h-9 md:w-11 md:h-11 rounded-full bg-white/90 backdrop-blur-sm border border-[#ede8dc] shadow-sm hover:shadow-md hover:border-[#1b7a3d] transition-all flex items-center justify-center top-1/2 -translate-y-1/2 cursor-pointer"
-          style={{ opacity: 0 }}
-        >
-          <span className="text-[#3d3229] text-[18px] md:text-[20px] leading-none select-none" style={{ marginTop: '-2px' }}>›</span>
-        </button>
-
+      {/* Progress bar */}
+      <div className="motion-reduce:hidden absolute left-6 right-6 md:left-[80px] md:right-[80px] bottom-0 md:bottom-6 h-[3px] bg-white/20 z-20 rounded-full overflow-hidden">
+        <div ref={progressRef} className="h-full bg-white origin-left" style={{ transform: 'scaleX(0.333)' }} />
       </div>
     </section>
   );

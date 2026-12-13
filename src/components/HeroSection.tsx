@@ -1,232 +1,426 @@
 'use client';
 
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Navbar from './Navbar';
-import SearchFilterBar from './SearchFilterBar';
+// Disabled for now (files kept): 3D image wheel and the old white search bar.
+// import HeroImageWheel from './HeroImageWheel';
+// import SearchFilterBar from './SearchFilterBar';
 
-const SCRIPT_TEXT = 'Explore the Beauty of';
+gsap.registerPlugin(ScrollTrigger);
+
+// Parallax layers, back to front. `mouse` = max px shift on pointer move.
+const LAYERS = {
+  sky: { src: '/assets/hero/sky.webp', mouse: 6, alt: '' },
+  mountains: { src: '/assets/hero/mountains.webp', mouse: 10, alt: 'Nanga Parbat at sunrise above a forested valley' },
+  foreground: { src: '/assets/hero/foreground.webp', mouse: 16, alt: '' },
+} as const;
+type LayerKey = keyof typeof LAYERS;
+const LAYER_POSITION = '60% center'; // keeps Nanga Parbat in frame on narrow screens
+const ZOOM_ORIGIN = '60% 32%'; // roughly the summit, so the camera pushes towards it
+
+// Soft valley mist, drawn with gradients (no image files). Positions in % of the hero.
+// Kept subtle: the photo already has its own valley mist.
+const CLOUDS = [
+  { left: -15, top: 48, w: 65, h: 18, opacity: 0.4 },
+  { left: 45, top: 54, w: 70, h: 20, opacity: 0.35 },
+  { left: 10, top: 62, w: 60, h: 16, opacity: 0.28 },
+  { left: 55, top: 32, w: 45, h: 12, opacity: 0.22 },
+];
+
+const FILTERS = [
+  { icon: '/assets/icon-destination.svg', label: 'Destination', placeholder: 'Where do you want to go?' },
+  { icon: '/assets/icon-triptype.svg', label: 'Trip Type', placeholder: 'Trek, Camp, or Cultural' },
+  { icon: '/assets/icon-difficulty.svg', label: 'Difficulty', placeholder: 'Easy, Moderate, Hard' },
+  { icon: '/assets/icon-budget.svg', label: 'Budget', placeholder: 'Average price range' },
+];
+
+declare global {
+  interface Window {
+    __fernwehHeroReady?: boolean;
+    __fernwehHeroProgress?: number;
+    __fernwehLoaded?: boolean;
+    __fernwehRevealing?: boolean;
+  }
+}
 
 export default function HeroSection() {
   const heroRef = useRef<HTMLElement>(null);
-  const scriptLineRef = useRef<HTMLParagraphElement>(null);
-  const boldLineRef = useRef<HTMLParagraphElement>(null);
-  const scrollHintRef = useRef<HTMLParagraphElement>(null);
-  const cursorRef = useRef<HTMLSpanElement>(null);
-
   const [navVisible, setNavVisible] = useState(false);
-  const [barVisible, setBarVisible] = useState(false);
-  const [filterModalOpen, setFilterModalOpen] = useState(false);
+  const loadedLayers = useRef(0);
+  const stRef = useRef<ScrollTrigger | null>(null);
 
-  // Hide animated elements immediately on mount
+  // "Plan your trip": scroll to the point in the pinned scene where the glass panel is fully in.
+  const scrollToPlanner = () => {
+    const st = stRef.current;
+    const top = st ? st.start + (st.end - st.start) * 0.86 : window.innerHeight * 1.6;
+    window.scrollTo({ top, behavior: 'smooth' });
+  };
+
+  // Tell the loading screen once all parallax layers have loaded.
+  const onLayerLoad = () => {
+    loadedLayers.current += 1;
+    const total = Object.keys(LAYERS).length;
+    window.__fernwehHeroProgress = loadedLayers.current / total;
+    if (loadedLayers.current === total) {
+      window.__fernwehHeroReady = true;
+      window.dispatchEvent(new Event('fernweh:heroready'));
+    }
+  };
+
   useGSAP(() => {
-    gsap.set([boldLineRef.current, scrollHintRef.current], { opacity: 0, y: 60 });
-    gsap.set(scriptLineRef.current, { opacity: 1 });
-    if (scriptLineRef.current) scriptLineRef.current.textContent = '';
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const q = gsap.utils.selector(heroRef);
+
+    if (reduceMotion) {
+      gsap.set(q('[data-copy-line]'), { opacity: 1 });
+      gsap.set(q('[data-glass]'), { autoAlpha: 1 });
+      setNavVisible(true);
+      return;
+    }
+
+    // ---- Phase 1: intro, a cinematic camera pull-back at dawn ----
+    // Every layer starts zoomed in by a different amount (nearer = more) and they all
+    // settle at scale 1 together, so they end perfectly aligned. Opacity is never faded
+    // on the photo layers, which is what caused the doubled meadow before.
+    gsap.set(q('[data-intro="sky"]'), { scale: 1.18, transformOrigin: ZOOM_ORIGIN });
+    gsap.set(q('[data-intro="mountains"]'), { scale: 1.32, yPercent: 4, transformOrigin: ZOOM_ORIGIN });
+    gsap.set(q('[data-intro="foreground"]'), { scale: 1.6, yPercent: 10, transformOrigin: '50% 100%' });
+    gsap.set(q('[data-night]'), { opacity: 0.7 });
+    gsap.set(q('[data-sun]'), { opacity: 0, scale: 0.6 });
+    q('[data-cloud]').forEach((el, i) =>
+      gsap.set(el, { opacity: 0, xPercent: i % 2 ? 70 : -70, scale: 1.3 }),
+    );
+    gsap.set(q('[data-glass]'), { autoAlpha: 0, y: 60, scale: 0.92 });
+
+    let intro: gsap.core.Timeline | null = null;
+    const drifts: gsap.core.Tween[] = [];
+    const playIntro = () => {
+      if (intro) return;
+      intro = gsap.timeline({ defaults: { ease: 'power3.out' } });
+      intro
+        .to(q('[data-intro="sky"]'), { scale: 1, duration: 4 }, 0)
+        .to(q('[data-intro="mountains"]'), { scale: 1, yPercent: 0, duration: 4.2 }, 0)
+        .to(q('[data-intro="foreground"]'), { scale: 1, yPercent: 0, duration: 3.8 }, 0.1)
+        // Night lifts into dawn while a warm glow blooms on the summit.
+        .to(q('[data-night]'), { opacity: 0, duration: 2.6, ease: 'power2.out' }, 0)
+        .to(q('[data-sun]'), { opacity: 1, scale: 1, duration: 1.6, ease: 'power2.out' }, 0.3)
+        .to(q('[data-sun]'), { opacity: 0.35, duration: 2.2, ease: 'sine.inOut' }, 1.9)
+        // Mist rolls in from both sides.
+        .to(q('[data-cloud]'), {
+          opacity: (i: number) => CLOUDS[i].opacity,
+          xPercent: 0,
+          scale: 1,
+          duration: 3,
+          ease: 'power3.out',
+          stagger: 0.12,
+        }, 0.4)
+        // Copy rises line by line once the scene has mostly settled.
+        .fromTo(
+          q('[data-copy-line]'),
+          { yPercent: 100, opacity: 0 },
+          { yPercent: 0, opacity: 1, duration: 1.2, ease: 'power4.out', stagger: 0.12 },
+          1.2,
+        )
+        .add(() => setNavVisible(true), 1.6)
+        .add(() => {
+          // Clouds keep drifting gently once they are in.
+          q('[data-cloud-drift]').forEach((el, i) => {
+            drifts.push(gsap.to(el, {
+              x: (i % 2 ? -1 : 1) * (40 + i * 12),
+              duration: 9 + i * 2,
+              ease: 'sine.inOut',
+              yoyo: true,
+              repeat: -1,
+            }));
+          });
+        }, 2);
+    };
+    // Start as soon as the loading screen begins lifting, so the two moves overlap.
+    if (window.__fernwehRevealing || window.__fernwehLoaded) playIntro();
+    else window.addEventListener('fernweh:reveal', playIntro, { once: true });
+
+    // ---- Phase 2: pinned scroll, camera zooms into the scene, glass booking panel appears ----
+    const st = gsap.timeline({
+      defaults: { ease: 'none' },
+      scrollTrigger: {
+        trigger: heroRef.current,
+        start: 'top top',
+        end: '+=180%',
+        pin: true,
+        scrub: 1,
+      },
+    });
+    stRef.current = st.scrollTrigger ?? null;
+    // Copy lifts and clears first, so the zoom reads cleanly.
+    st.to(q('[data-copy]'), { y: -80, autoAlpha: 0, duration: 0.25, ease: 'power1.in' }, 0)
+      .to(q('[data-copy-shade]'), { opacity: 0, duration: 0.3 }, 0)
+      .to(q('[data-layer="sky"]'), { scale: 1.15, transformOrigin: ZOOM_ORIGIN, duration: 1 }, 0)
+      .to(q('[data-layer="mountains"]'), { scale: 1.3, transformOrigin: ZOOM_ORIGIN, duration: 1 }, 0)
+      // Foreground flies past the camera: grows fast and fades, revealing the valley.
+      .to(q('[data-layer="foreground"]'), { scale: 2.4, transformOrigin: '50% 100%', duration: 0.55 }, 0)
+      .to(q('[data-layer="foreground"]'), { opacity: 0, duration: 0.25 }, 0.3)
+      // Mist rushes towards the camera, then clears.
+      .to(q('[data-layer="clouds"]'), { scale: 2.2, transformOrigin: ZOOM_ORIGIN, duration: 0.75 }, 0)
+      .to(q('[data-layer="clouds"]'), { opacity: 0, duration: 0.25 }, 0.5)
+      .to(q('[data-shade]'), { opacity: 1, duration: 0.4 }, 0.5)
+      .to(q('[data-glass]'), { autoAlpha: 1, y: 0, scale: 1, duration: 0.35, ease: 'power2.out' }, 0.6)
+      .to({}, { duration: 0.15 }); // short hold before the page continues
+
+    // ---- Pointer parallax (desktop only) ----
+    let onMove: ((e: PointerEvent) => void) | null = null;
+    if (window.matchMedia('(pointer: fine)').matches) {
+      const movers = (Object.keys(LAYERS) as LayerKey[]).map((key) => ({
+        x: gsap.quickTo(q(`[data-mouse="${key}"]`), 'x', { duration: 1.2, ease: 'power3.out' }),
+        y: gsap.quickTo(q(`[data-mouse="${key}"]`), 'y', { duration: 1.2, ease: 'power3.out' }),
+        amount: LAYERS[key].mouse,
+      }));
+      onMove = (e: PointerEvent) => {
+        const nx = e.clientX / window.innerWidth - 0.5;
+        const ny = e.clientY / window.innerHeight - 0.5;
+        movers.forEach((m) => {
+          m.x(-nx * m.amount * 2);
+          m.y(-ny * m.amount);
+        });
+      };
+      window.addEventListener('pointermove', onMove);
+    }
+
+    return () => {
+      window.removeEventListener('fernweh:reveal', playIntro);
+      if (onMove) window.removeEventListener('pointermove', onMove);
+      intro?.kill();
+      drifts.forEach((d) => d.kill());
+    };
   }, { scope: heroRef });
 
-  // Start animation only after loading screen finishes
-  useEffect(() => {
-    let typeInterval: ReturnType<typeof setInterval> | null = null;
-
-    const startAnim = () => {
-      setTimeout(() => {
-        if (!scriptLineRef.current || !cursorRef.current) return;
-        const el = scriptLineRef.current;
-        const cursor = cursorRef.current;
-        let i = 0;
-
-        typeInterval = setInterval(() => {
-          el.textContent = SCRIPT_TEXT.slice(0, i + 1);
-          i++;
-          if (i >= SCRIPT_TEXT.length) {
-            clearInterval(typeInterval!);
-            typeInterval = null;
-
-            gsap.to(cursor, {
-              opacity: 0,
-              duration: 0.15,
-              repeat: 3,
-              yoyo: true,
-              onComplete: () => {
-                cursor.style.display = 'none';
-
-                gsap.to(boldLineRef.current, {
-                  opacity: 1,
-                  y: 0,
-                  duration: 0.9,
-                  ease: 'power3.out',
-                  onComplete: () => {
-                    gsap.to(scrollHintRef.current, { opacity: 1, y: 0, duration: 0.5, ease: 'power2.out' });
-                    setTimeout(() => setNavVisible(true), 300);
-                    setTimeout(() => setBarVisible(true), 600);
-                  },
-                });
-              },
-            });
-          }
-        }, 55);
-      }, 300);
-    };
-
-    window.addEventListener('fernweh:loaded', startAnim, { once: true });
-    return () => {
-      window.removeEventListener('fernweh:loaded', startAnim);
-      if (typeInterval) clearInterval(typeInterval);
-    };
-  }, []);
+  const renderLayer = (key: LayerKey, z: number) => (
+    <div data-layer={key} className="absolute inset-0 will-change-transform pointer-events-none" style={{ zIndex: z }}>
+      <div data-intro={key} className="absolute inset-0">
+        <div data-mouse={key} className="absolute -inset-x-[4%] -top-[6%] -bottom-[6%]">
+          <Image
+            src={LAYERS[key].src}
+            alt={LAYERS[key].alt}
+            fill
+            // Larger than the box on purpose: the layers zoom up to 1.6x, so the browser
+            // needs a wider source to stay sharp (picks 2048–3061px on desktop).
+            sizes="(max-width: 768px) 200vw, 170vw"
+            quality={90}
+            loading="eager"
+            fetchPriority="high"
+            className="object-cover"
+            style={{ objectPosition: LAYER_POSITION }}
+            onLoad={onLayerLoad}
+          />
+        </div>
+      </div>
+    </div>
+  );
 
   return (
-    <section ref={heroRef} className="relative w-full h-screen min-h-[700px] md:min-h-[860px] overflow-x-clip md:overflow-visible">
-      {/* Background video */}
-      <video
-        autoPlay
-        loop
-        muted
-        playsInline
-        preload="auto"
-        className="absolute inset-0 w-full h-full object-cover object-center"
-        onCanPlay={(e) => {
-          (e.target as HTMLVideoElement).playbackRate = 1.8;
-          window.dispatchEvent(new Event('fernweh:videoready'));
-        }}
-      >
-        <source src="/assets/hero-video.webm" type="video/webm" />
-      </video>
+    <section
+      ref={heroRef}
+      data-hero-scene
+      className="relative w-full h-[100svh] overflow-hidden"
+      style={{ background: 'var(--color-cream)' }}
+    >
+      {renderLayer('sky', 0)}
+      {renderLayer('mountains', 1)}
 
-      {/* Gradient overlay */}
+      {/* Valley mist (between mountains and foreground) */}
+      <div data-layer="clouds" className="absolute inset-0 z-[2] pointer-events-none will-change-transform">
+        {CLOUDS.map((c, i) => (
+          <div
+            key={i}
+            data-cloud
+            className="absolute"
+            style={{ left: `${c.left}%`, top: `${c.top}%`, width: `${c.w}%`, height: `${c.h}%` }}
+          >
+            <div
+              data-cloud-drift
+              className="absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(ellipse at center, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.35) 40%, rgba(255,255,255,0) 72%)',
+              }}
+            />
+          </div>
+        ))}
+      </div>
+
+      {renderLayer('foreground', 3)}
+
+      {/* Intro lighting: dark pre-dawn veil and a warm glow on the summit */}
       <div
-        className="absolute inset-0 z-10"
+        data-night
+        className="absolute inset-0 z-[4] pointer-events-none opacity-0"
+        style={{ background: 'linear-gradient(180deg, #0b1a2a 0%, #0d1812 100%)' }}
+      />
+      <div
+        data-sun
+        className="absolute z-[4] pointer-events-none opacity-0 mix-blend-screen"
         style={{
-          background:
-            'linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.05) 40%, rgba(0,0,0,0.15) 75%, rgba(0,0,0,0.55) 100%)',
+          left: '35%', top: '-10%', width: '50%', height: '70%',
+          background: 'radial-gradient(ellipse at center, rgba(255,190,120,0.55) 0%, rgba(255,160,90,0.2) 40%, rgba(255,160,90,0) 70%)',
         }}
       />
 
-      {/* Navbar */}
-      <Navbar triggerEntrance={navVisible} />
+      {/* Darkens the scene slightly behind the glass panel */}
+      <div
+        data-shade
+        className="absolute inset-0 z-[4] pointer-events-none opacity-0"
+        style={{ background: 'linear-gradient(180deg, rgba(15,77,40,0.15) 0%, rgba(0,0,0,0.35) 100%)' }}
+      />
+
+      {/* Legibility shade for the copy (bottom-left), fades away with the copy on scroll */}
+      <div
+        data-copy-shade
+        className="absolute inset-0 z-[4] pointer-events-none"
+        style={{
+          background:
+            'linear-gradient(0deg, rgba(8,20,13,0.78) 0%, rgba(8,20,13,0.35) 32%, rgba(8,20,13,0) 58%), linear-gradient(180deg, rgba(8,20,13,0.35) 0%, rgba(8,20,13,0) 18%)',
+        }}
+      />
 
       {/* Hero copy */}
-      <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-4">
-        {/* Script line — typewriter fills this */}
-        <p
-          ref={scriptLineRef}
-          className="font-alex-brush text-white text-[36px] sm:text-[48px] md:text-[56px] leading-none mb-2"
-          style={{ fontFamily: 'var(--font-alex-brush)', minHeight: '1.2em' }}
-        >
-          <span ref={cursorRef} className="inline-block w-[2px] h-[0.8em] bg-white align-middle ml-0.5 animate-pulse" />
-        </p>
+      <div
+        data-copy
+        className="absolute inset-x-0 bottom-0 z-[5] px-6 md:px-[64px] pb-8 md:pb-12 flex flex-col md:flex-row md:items-end md:justify-between gap-6"
+      >
+        <div className="max-w-[760px]">
+          <div data-copy-line className="flex items-center gap-3 mb-4 md:mb-5" style={{ opacity: 0 }}>
+            <span className="h-px w-8 md:w-12 bg-[#f2a93b]" />
+            <span
+              className="text-[10.5px] md:text-[11.5px] tracking-[3px] uppercase text-white/85"
+              style={{ fontFamily: 'var(--font-inter)' }}
+            >
+              Nanga Parbat · 8,126 m<span className="hidden sm:inline"> · Gilgit-Baltistan</span>
+            </span>
+          </div>
 
-        {/* Bold line + 3D reflection */}
-        <div className="flex flex-col items-center max-w-full overflow-hidden px-2" style={{ lineHeight: 0 }}>
-          <p
-            ref={boldLineRef}
-            className="font-anton text-white text-[36px] sm:text-[60px] md:text-[130px] leading-none tracking-[1px] md:tracking-[1.3px] whitespace-nowrap"
-            style={{
-              fontFamily: 'var(--font-anton)',
-              textShadow: '0 8px 32px rgba(0,0,0,0.55), 0 2px 0 rgba(0,0,0,0.4)',
-            }}
-          >
-            NORTHERN PAKISTAN
-          </p>
+          <h1 className="text-white leading-[0.9]">
+            <span className="block overflow-hidden pb-1">
+              <span
+                data-copy-line
+                className="block font-alex-brush text-[#ffe2b8] text-[34px] sm:text-[44px] md:text-[56px] leading-none"
+                style={{ fontFamily: 'var(--font-alex-brush)', opacity: 0 }}
+              >
+                Wander into the wild of
+              </span>
+            </span>
+            <span className="block overflow-hidden">
+              <span
+                data-copy-line
+                className="block font-anton tracking-[1px] drop-shadow-[0_6px_30px_rgba(0,0,0,0.35)]"
+                style={{ fontFamily: 'var(--font-anton)', fontSize: 'clamp(48px, 9.2vw, 150px)', opacity: 0 }}
+              >
+                NORTHERN PAKISTAN
+              </span>
+            </span>
+          </h1>
 
-          {/* Reflection — flipped vertically, fades out downward */}
-          <p
-            className="font-anton text-[36px] sm:text-[60px] md:text-[130px] leading-none tracking-[1px] md:tracking-[1.3px] select-none pointer-events-none whitespace-nowrap"
-            style={{
-              fontFamily: 'var(--font-anton)',
-              transform: 'scaleY(-1)',
-              marginTop: 4,
-              color: 'rgba(0,0,0,0.55)',
-              WebkitMaskImage: 'linear-gradient(to bottom, rgba(0,0,0,0.7) 0%, rgba(0,0,0,0) 65%)',
-              maskImage: 'linear-gradient(to bottom, rgba(0,0,0,0.7) 0%, rgba(0,0,0,0) 65%)',
-              filter: 'blur(2px)',
-            }}
-          >
-            NORTHERN PAKISTAN
-          </p>
+          <div data-copy-line className="mt-6 md:mt-8 flex flex-wrap items-center gap-3" style={{ opacity: 0 }}>
+            <button
+              type="button"
+              onClick={scrollToPlanner}
+              className="group inline-flex items-center gap-2 rounded-full bg-[#1b7a3d] hover:bg-[#155f30] transition-colors text-white text-[13.5px] font-semibold pl-6 pr-2 h-[50px] cursor-pointer"
+              style={{ fontFamily: 'var(--font-inter)' }}
+            >
+              Plan your trip
+              <span className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center transition-transform duration-300 group-hover:translate-x-0.5">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
+              </span>
+            </button>
+            <Link
+              href="/operators"
+              className="inline-flex items-center rounded-full border border-white/40 bg-white/10 backdrop-blur-md hover:bg-white/20 transition-colors text-white text-[13.5px] font-semibold px-6 h-[50px]"
+              style={{ fontFamily: 'var(--font-inter)' }}
+            >
+              Browse operators
+            </Link>
+          </div>
+        </div>
+
+        {/* Right column: coordinates + scroll cue (desktop) */}
+        <div data-copy-line className="hidden md:flex flex-col items-end gap-5 pb-1" style={{ opacity: 0 }}>
+          <div className="text-right" style={{ fontFamily: 'var(--font-inter)' }}>
+            <p className="text-[10.5px] tracking-[3px] uppercase text-white/55 mb-1">Fairy Meadows viewpoint</p>
+            <p className="text-[13px] text-white/90 tabular-nums">35.2375° N · 74.5892° E</p>
+          </div>
+          <div className="flex items-center gap-3 text-white/75" style={{ fontFamily: 'var(--font-inter)' }}>
+            <span className="text-[11px] tracking-[2.5px] uppercase">Scroll to begin</span>
+            <span className="relative w-[2px] h-12 bg-white/25 overflow-hidden rounded-full">
+              <span className="absolute inset-x-0 top-0 h-1/2 bg-white rounded-full animate-[heroScrollCue_1.8s_ease-in-out_infinite]" />
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Scroll hint */}
-      <p
-        ref={scrollHintRef}
-        className="absolute bottom-[80px] md:bottom-[60px] left-0 right-0 z-20 text-center text-white/70 text-[11px] tracking-[0.88px]"
-        style={{ fontFamily: 'var(--font-inter)' }}
-      >
-        Scroll to explore
-      </p>
-
-      {/* Desktop Search / Filter bar */}
-      <div className="hidden md:block">
-        <SearchFilterBar triggerEntrance={barVisible} />
-      </div>
-
-      {/* Mobile Search Icon Button */}
-      <button
-        type="button"
-        onClick={() => setFilterModalOpen(true)}
-        aria-label="Open search filters"
-        className={`md:hidden absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-12 h-12 rounded-full bg-[#1b7a3d] text-white flex items-center justify-center shadow-lg hover:bg-[#155f30] transition-all duration-500 cursor-pointer ring-2 ring-white ${barVisible ? 'opacity-100 scale-100' : 'opacity-0 scale-75'
-          }`}
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="m8 3 4 8 5-5 5 15H2L8 3z" />
-        </svg>
-      </button>
-
-      {/* Mobile Search Filter Modal Overlay */}
-      {filterModalOpen && (
-        <div
-          className="md:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setFilterModalOpen(false)}
-        >
-          <div
-            className="bg-white rounded-2xl p-5 w-full max-w-[340px] shadow-2xl relative flex flex-col gap-4"
-            onClick={(e) => e.stopPropagation()}
+      {/* Glass booking panel, revealed by scrolling */}
+      <div data-glass className="invisible absolute inset-0 z-[6] flex items-center justify-center px-4 pt-[72px]">
+        <div className="w-full max-w-[980px] rounded-[28px] border border-white/40 bg-white/15 backdrop-blur-xl shadow-[0_24px_70px_rgba(0,0,0,0.28)] p-5 sm:p-7 md:p-9">
+          <p
+            className="text-white/80 text-[11px] md:text-[12px] tracking-[2px] uppercase mb-2"
+            style={{ fontFamily: 'var(--font-inter)' }}
           >
-            <div className="flex items-center justify-between border-b border-[#ede8dc] pb-3">
-              <h3 className="text-[16px] font-bold text-[#3d3229]" style={{ fontFamily: 'var(--font-poppins)' }}>
-                Search Tours
-              </h3>
+            Plan your journey
+          </p>
+          <h2
+            className="font-anton text-white text-[30px] sm:text-[40px] md:text-[52px] leading-none tracking-[1px] mb-5 md:mb-7"
+            style={{ fontFamily: 'var(--font-anton)' }}
+          >
+            Where to next?
+          </h2>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 md:gap-3">
+            {FILTERS.map((f) => (
               <button
+                key={f.label}
                 type="button"
-                onClick={() => setFilterModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-[#f5f1e8] text-[#3d3229] flex items-center justify-center text-sm font-bold cursor-pointer"
+                className="text-left flex items-center gap-3 rounded-2xl border border-white/30 bg-white/20 hover:bg-white/30 transition-colors px-3 py-3 md:px-4 md:py-4 min-w-0 cursor-pointer"
               >
-                ✕
+                <span className="flex-shrink-0 w-9 h-9 rounded-full bg-white/90 flex items-center justify-center">
+                  <Image src={f.icon} alt="" width={18} height={18} />
+                </span>
+                <span className="min-w-0">
+                  <span
+                    className="block text-[12px] md:text-[13px] font-semibold text-white leading-tight"
+                    style={{ fontFamily: 'var(--font-inter)' }}
+                  >
+                    {f.label}
+                  </span>
+                  <span
+                    className="block text-[10.5px] md:text-[11.5px] text-white/75 leading-tight truncate"
+                    style={{ fontFamily: 'var(--font-inter)' }}
+                  >
+                    {f.placeholder}
+                  </span>
+                </span>
               </button>
-            </div>
-
-            {[
-              { icon: '/assets/icon-destination.svg', label: 'Destination', placeholder: 'Where do you want to go?' },
-              { icon: '/assets/icon-triptype.svg', label: 'Trip Type', placeholder: 'Trek, Camp, or Cultural' },
-              { icon: '/assets/icon-difficulty.svg', label: 'Difficulty', placeholder: 'Easy, Moderate, Hard' },
-              { icon: '/assets/icon-budget.svg', label: 'Budget', placeholder: 'Average price range' },
-            ].map((f) => (
-              <div key={f.label} className="flex items-center gap-3 border-b border-[#ede8dc] pb-3">
-                <Image src={f.icon} alt={f.label} width={20} height={20} className="flex-shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-[12px] font-semibold text-[#3d3229]" style={{ fontFamily: 'var(--font-inter)' }}>{f.label}</p>
-                  <p className="text-[11px] text-[#8a8a85] truncate" style={{ fontFamily: 'var(--font-inter)' }}>{f.placeholder}</p>
-                </div>
-              </div>
             ))}
+          </div>
 
+          <div className="mt-4 md:mt-6 flex justify-end">
             <button
               type="button"
-              onClick={() => setFilterModalOpen(false)}
-              className="w-full bg-[#1b7a3d] hover:bg-[#155f30] transition-colors text-white font-bold text-[14px] rounded-xl py-3 flex items-center justify-center gap-2 mt-1 cursor-pointer"
+              className="w-full md:w-auto bg-[#1b7a3d] hover:bg-[#155f30] transition-colors text-white font-semibold text-[14px] rounded-2xl h-[52px] px-10 flex items-center justify-center gap-2 cursor-pointer"
               style={{ fontFamily: 'var(--font-inter)' }}
             >
               <Image src="/assets/icon-explore.svg" alt="" width={18} height={18} />
-              <span>Explore</span>
+              Explore
             </button>
           </div>
         </div>
-      )}
+      </div>
+
+      {/* Navbar */}
+      <Navbar triggerEntrance={navVisible} />
     </section>
   );
 }
