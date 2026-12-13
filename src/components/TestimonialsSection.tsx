@@ -62,22 +62,32 @@ export default function TestimonialsSection() {
   const tweenRef = useRef<gsap.core.Tween | null>(null);
 
   useGSAP(() => {
-    const heading = sectionRef.current?.querySelectorAll('.heading-reveal');
-    if (heading?.length) {
-      gsap.fromTo(
-        heading,
-        { opacity: 0, y: 30 },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.7,
-          stagger: 0.1,
-          ease: 'power3.out',
-          delay: 1.2,
-          scrollTrigger: { trigger: sectionRef.current, start: 'top 75%' },
-        }
-      );
-    }
+    const mm = gsap.matchMedia();
+    mm.add('(prefers-reduced-motion: no-preference)', () => {
+      const q = gsap.utils.selector(sectionRef);
+      // Heading and track rise in, tied to scroll position.
+      gsap.timeline({
+        scrollTrigger: { trigger: sectionRef.current, start: 'top 85%', end: 'top 25%', scrub: 1 },
+      })
+        .fromTo(q('[data-testi-bg]'), { scale: 1.3 }, { scale: 1.05, ease: 'none', duration: 1 }, 0)
+        .from(q('.heading-reveal'), { y: 70, autoAlpha: 0, stagger: 0.15, duration: 0.6 }, 0)
+        .from(q('[data-testi-track]'), { y: 120, rotationX: 25, autoAlpha: 0, duration: 0.8 }, 0.2);
+
+      // Marquee speeds up with scroll velocity, then eases back to normal.
+      ScrollTrigger.create({
+        trigger: sectionRef.current,
+        start: 'top bottom',
+        end: 'bottom top',
+        onUpdate: (self) => {
+          const tween = tweenRef.current;
+          if (!tween || tween.paused()) return;
+          const boost = 1 + Math.min(Math.abs(self.getVelocity()) / 400, 6);
+          gsap.to(tween, { timeScale: boost, duration: 0.2, overwrite: true });
+          gsap.to(tween, { timeScale: 1, duration: 1.2, delay: 0.2, ease: 'power2.out' });
+        },
+      });
+    });
+    return () => mm.revert();
   }, { scope: sectionRef });
 
   // Infinite scroll — runs outside GSAP scope because it controls a tween continuously
@@ -108,26 +118,34 @@ export default function TestimonialsSection() {
   const resumeScroll = () => tweenRef.current?.resume();
 
   return (
-    <section ref={sectionRef} className="w-full bg-white py-16 overflow-hidden">
+    <section ref={sectionRef} className="relative w-full py-24 md:py-28 overflow-hidden bg-[#0d1812]">
+      {/* Blurred landscape behind the glass cards (static blur, cheap to render) */}
+      <div data-testi-bg className="absolute inset-0 will-change-transform">
+        <Image src="/assets/nature-5.jpg" alt="" fill sizes="100vw" className="object-cover blur-[6px]" />
+      </div>
+      <div className="absolute inset-0 bg-[#0d1812]/55" />
+
       {/* Headings */}
-      <div className="text-center mb-12 px-8">
+      <div className="relative text-center mb-12 px-8">
         <p
-          className="font-alex-brush text-[#8a8a85] text-[48px] leading-none mb-2 heading-reveal"
+          className="font-alex-brush text-white/80 text-[48px] leading-none mb-2 heading-reveal"
           style={{ fontFamily: 'var(--font-alex-brush)' }}
         >
           Reviews
         </p>
         <h2
-          className="font-poppins font-bold text-[#3d3229] text-[32px] leading-none heading-reveal"
-          style={{ fontFamily: 'var(--font-poppins)' }}
+          className="font-anton text-white text-[34px] md:text-[48px] leading-none tracking-[1px] heading-reveal"
+          style={{ fontFamily: 'var(--font-anton)' }}
         >
-          What Travelers Say About Us
+          WHAT TRAVELERS SAY ABOUT US
         </h2>
       </div>
 
       {/* Marquee track */}
       <div
-        className="overflow-hidden"
+        data-testi-track
+        className="relative overflow-hidden"
+        style={{ perspective: 1000 }}
         onMouseEnter={pauseScroll}
         onMouseLeave={resumeScroll}
       >
@@ -135,12 +153,12 @@ export default function TestimonialsSection() {
           {allCards.map((t, i) => (
             <div
               key={i}
-              className="flex-shrink-0 bg-white border border-[#ede8dc] rounded-[12px] overflow-hidden"
+              className="flex-shrink-0 bg-white/12 border border-white/25 rounded-[20px] overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.25)]"
               style={{ width: 260, height: 360 }}
             >
               {/* Quote */}
               <p
-                className="text-[11.5px] italic text-[#5d5d5a] leading-[1.58] px-6 pt-6 pb-4"
+                className="text-[11.5px] italic text-white/85 leading-[1.58] px-6 pt-6 pb-4"
                 style={{ fontFamily: 'var(--font-inter)', height: 244 }}
               >
                 {t.quote}
@@ -157,7 +175,7 @@ export default function TestimonialsSection() {
                 </div>
                 <div>
                   <p
-                    className="text-[13px] font-medium text-[#3d3229] leading-none mb-1"
+                    className="text-[13px] font-medium text-white leading-none mb-1"
                     style={{ fontFamily: 'var(--font-inter)' }}
                   >
                     {t.name}
